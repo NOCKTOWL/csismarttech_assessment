@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  effectiveLastServedAt,
   scorePhaseGroup,
   selectScheduledPhase,
   type ScheduledVehicle,
@@ -80,5 +81,34 @@ describe("phase scheduler", () => {
 
   it("returns no phase when no vehicles wait", () => {
     expect(selectScheduledPhase([], {}, now)).toBeNull();
+  });
+});
+
+describe("starvation protection", () => {
+  it("eventually serves a starved group against a heavy, currently-green group", () => {
+    const longAgo = new Date(now.getTime() - 3_600_000);
+    const northSouthGreenSince = new Date(now.getTime() - 400_000);
+    const vehicles = [
+      vehicle("truck", "NORTH", "TRUCK"),
+      ...Array.from({ length: 9 }, (_, index) =>
+        vehicle(`fork-${index}`, "SOUTH", "FORKLIFT"),
+      ),
+      vehicle("car", "EAST", "EMPLOYEE_VEHICLE", 300),
+    ];
+    const lastServed = effectiveLastServedAt(
+      { NORTH_SOUTH: northSouthGreenSince, EAST_WEST: longAgo },
+      "NORTH_SOUTH_GREEN",
+      now,
+    );
+
+    expect(lastServed.NORTH_SOUTH).toEqual(now);
+    expect(selectScheduledPhase(vehicles, lastServed, now)).toBe(
+      "EAST_WEST_GREEN",
+    );
+  });
+
+  it("leaves last-served times untouched when no group is green", () => {
+    const lastServed = { NORTH_SOUTH: now };
+    expect(effectiveLastServedAt(lastServed, "ALL_RED", now)).toBe(lastServed);
   });
 });

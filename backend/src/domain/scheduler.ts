@@ -1,5 +1,15 @@
-import { greenPhaseForGroup, phaseGroupForDirection } from "./phases.js";
-import type { Direction, GreenPhase, PhaseGroup, VehicleType } from "./types.js";
+import {
+  greenPhaseForGroup,
+  groupForGreenPhase,
+  phaseGroupForDirection,
+} from "./phases.js";
+import type {
+  Direction,
+  GreenPhase,
+  PhaseGroup,
+  SignalPhase,
+  VehicleType,
+} from "./types.js";
 
 export interface ScheduledVehicle {
   vehicleId: string;
@@ -11,11 +21,91 @@ export interface ScheduledVehicle {
 
 export type LastServedAt = Partial<Record<PhaseGroup, Date>>;
 
+/**
+ * A group that is green right now is being served, so its starvation clock
+ * must read zero; otherwise both groups saturate at the cap and starvation
+ * stops distinguishing them.
+ */
+export function effectiveLastServedAt(
+  lastServedAt: LastServedAt,
+  actualPhase: SignalPhase,
+  now: Date,
+): LastServedAt {
+  const servingGroup = groupForGreenPhase(actualPhase);
+  return servingGroup ? { ...lastServedAt, [servingGroup]: now } : lastServedAt;
+}
+
 const PRIORITY: Record<Exclude<VehicleType, "EMERGENCY">, number> = {
   TRUCK: 100,
   FORKLIFT: 30,
   EMPLOYEE_VEHICLE: 10,
 };
+
+export const SCORE_WEIGHTS = {
+  perVehicle: 10,
+  wait: 0.5,
+  starvation: 2,
+  capSeconds: 300,
+} as const;
+
+export interface ScoreBreakdown {
+  queued: number;
+  queueScore: number;
+  highestPriority: number;
+  priorityScore: number;
+  waitSeconds: number;
+  waitScore: number;
+  starvationSeconds: number;
+  starvationScore: number;
+  total: number;
+}
+
+export function scoreBreakdown(
+  group: PhaseGroup,
+  vehicles: readonly ScheduledVehicle[],
+  lastServedAt: LastServedAt,
+  now: Date,
+): ScoreBreakdown {
+  const queued = vehicles.filter(
+    (vehicle) => phaseGroupForDirection(vehicle.direction) === group,
+  );
+  const lastServed = lastServedAt[group]?.getTime();
+  const starvationSeconds =
+    lastServed === undefined
+      ? SCORE_WEIGHTS.capSeconds
+      : Math.min(SCORE_WEIGHTS.capSeconds, Math.max(0, (now.getTime() - lastServed) / 1000));
+  if (queued.length === 0) {
+    return {
+      queued: 0, queueScore: 0, highestPriority: 0, priorityScore: 0,
+      waitSeconds: 0, waitScore: 0, starvationSeconds, starvationScore: 0, total: 0,
+    };
+  }
+
+  const highestPriority = Math.max(
+    ...queued.map((vehicle) =>
+      vehicle.vehicleType === "EMERGENCY" ? 0 : PRIORITY[vehicle.vehicleType],
+    ),
+  );
+  const oldestArrival = Math.min(...queued.map((vehicle) => vehicle.arrivedAt.getTime()));
+  const waitSeconds = Math.min(
+    SCORE_WEIGHTS.capSeconds,
+    Math.max(0, (now.getTime() - oldestArrival) / 1000),
+  );
+  const queueScore = SCORE_WEIGHTS.perVehicle * queued.length;
+  const waitScore = SCORE_WEIGHTS.wait * waitSeconds;
+  const starvationScore = SCORE_WEIGHTS.starvation * starvationSeconds;
+  return {
+    queued: queued.length,
+    queueScore,
+    highestPriority,
+    priorityScore: highestPriority,
+    waitSeconds,
+    waitScore,
+    starvationSeconds,
+    starvationScore,
+    total: queueScore + highestPriority + waitScore + starvationScore,
+  };
+}
 
 export function scorePhaseGroup(
   group: PhaseGroup,
@@ -23,37 +113,7 @@ export function scorePhaseGroup(
   lastServedAt: LastServedAt,
   now: Date,
 ): number {
-  const queued = vehicles.filter(
-    (vehicle) => phaseGroupForDirection(vehicle.direction) === group,
-  );
-  if (queued.length === 0) return 0;
-
-  const highestPriority = Math.max(
-    ...queued.map((vehicle) =>
-      vehicle.vehicleType === "EMERGENCY"
-        ? 0
-        : PRIORITY[vehicle.vehicleType],
-    ),
-  );
-  const oldestArrival = Math.min(
-    ...queued.map((vehicle) => vehicle.arrivedAt.getTime()),
-  );
-  const waitSeconds = Math.min(
-    300,
-    Math.max(0, (now.getTime() - oldestArrival) / 1000),
-  );
-  const lastServed = lastServedAt[group]?.getTime() ?? Number.NEGATIVE_INFINITY;
-  const starvationSeconds =
-    lastServed === Number.NEGATIVE_INFINITY
-      ? 300
-      : Math.min(300, Math.max(0, (now.getTime() - lastServed) / 1000));
-
-  return (
-    10 * queued.length +
-    highestPriority +
-    0.5 * waitSeconds +
-    2 * starvationSeconds
-  );
+  return scoreBreakdown(group, vehicles, lastServedAt, now).total;
 }
 
 export function selectScheduledPhase(

@@ -7,7 +7,11 @@ import {
   type JunctionState,
   type Signal,
   type Vehicle,
+  type VehicleType,
 } from "@/lib/api";
+import { useGuard } from "@/lib/use-guard";
+import { MODE_TAG, cx, ui } from "@/lib/ui";
+import { Switch } from "./switch";
 import { VehicleShape } from "./vehicle-icon";
 
 type Pt = { x: number; y: number };
@@ -22,7 +26,6 @@ interface Path {
   arcEnd: number;
 }
 
-const SLOT = 66;
 const CRUISE = 150;
 const ACCEL = 140;
 const BRAKE = 240;
@@ -117,7 +120,18 @@ function turnFor(vehicleId: string): Turn {
   return h % 5 === 0 ? "LEFT" : h % 5 === 1 ? "RIGHT" : "STRAIGHT";
 }
 
-const STOP_S = FAR + 200;
+// Body footprint in path units: front/back bumper distance from the centre, half width.
+const FOOT: Record<VehicleType, { front: number; back: number; half: number }> = {
+  TRUCK: { front: 31, back: 31, half: 14 },
+  FORKLIFT: { front: 31, back: 18, half: 11 },
+  EMERGENCY: { front: 28, back: 28, half: 13 },
+  EMPLOYEE_VEHICLE: { front: 23, back: 23, half: 12 },
+};
+const GAP = 16; // bumper-to-bumper buffer kept in a lane
+const SIDE = 5; // clearance kept from crossing traffic
+const LOOK = 110;
+const STOP_LINE_S = FAR + 234;
+const EXIT_S = FAR + 600 - 234; // far side of the junction box on a straight path
 
 interface CarEntry {
   id: string;
@@ -129,99 +143,149 @@ interface Sim {
   entry: CarEntry;
   dir: Direction;
   path: Path;
+  foot: (typeof FOOT)[VehicleType];
   s: number;
   speed: number;
-  slot: number;
-  released: boolean;
+  passed: boolean; // front bumper is over the stop line: it may no longer be held
+  crossed: boolean; // fully through the junction; VEHICLE_CLEARED has been requested
   order: number;
 }
+type Circle = { x: number; y: number; r: number };
 
 const transformAt = (path: Path, s: number) => {
   const p = pointAt(path, s);
   return `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${p.rot.toFixed(1)})`;
 };
 
-const BODY = 54;
-const LOOK = 105;
 let counter = 0;
 
-function obstacle(sim: Sim, sims: Sim[], pos: Map<Sim, Pt>): number {
-  const others = sims.filter((o) => o !== sim && o.order < sim.order);
+function body(sim: Sim, s: number): Circle[] {
+  const p = pointAt(sim.path, s);
+  const a = ((p.rot + 90) * Math.PI) / 180;
+  const { front, back, half } = sim.foot;
+  const lo = -back + half;
+  const hi = front - half;
+  return [0, 0.5, 1].map((t) => {
+    const o = lo + (hi - lo) * t;
+    return { x: p.x + Math.cos(a) * o, y: p.y + Math.sin(a) * o, r: half };
+  });
+}
+
+const hits = (a: Circle[], b: Circle[]) =>
+  a.some((c) => b.some((e) => Math.hypot(c.x - e.x, c.y - e.y) < c.r + e.r + SIDE));
+
+// Nearest car ahead in the same lane while both are still on the shared straight entry.
+function leaderOf(sim: Sim, all: Sim[]): Sim | null {
+  let best: Sim | null = null;
+  for (const o of all) {
+    if (o === sim || o.dir !== sim.dir || o.s <= sim.s) continue;
+    if (o.s - o.foot.back > Math.min(o.path.arcStart, sim.path.arcStart)) continue;
+    if (!best || o.s < best.s) best = o;
+  }
+  return best;
+}
+
+function crossingDistance(sim: Sim, others: Sim[], bodies: Map<Sim, Circle[]>): number {
   if (others.length === 0) return Infinity;
-  for (let d = 0; d <= LOOK; d += 15) {
-    const p = pointAt(sim.path, sim.s + d);
-    for (const o of others) {
-      const q = pos.get(o)!;
-      if (Math.hypot(q.x - p.x, q.y - p.y) < BODY) return d;
-    }
+  for (let d = 0; d <= LOOK; d += 6) {
+    const mine = body(sim, sim.s + d);
+    for (const o of others) if (hits(mine, bodies.get(o)!)) return d;
   }
   return Infinity;
 }
 
-function step(sims: Map<string, Sim>, dt: number) {
-  const all = [...sims.values()];
-  const pos = new Map<Sim, Pt>(all.map((sim) => [sim, pointAt(sim.path, sim.s)]));
+function step(sims: Map<string, Sim>, dt: number, go: Record<Direction, boolean>) {
+  const all = [...sims.values()].sort((a, b) => b.s - a.s);
+  const bodies = new Map<Sim, Circle[]>(all.map((sim) => [sim, body(sim, sim.s)]));
   for (const sim of all) {
+    const leader = leaderOf(sim, all);
+    const here = pointAt(sim.path, sim.s);
+    const others = all.filter((o) => {
+      if (o === sim || o === leader) return false;
+      if (o.dir === sim.dir ? o.s <= sim.s : o.order > sim.order) return false;
+      const q = bodies.get(o)![1];
+      return Math.hypot(q.x - here.x, q.y - here.y) < LOOK + 80;
+    });
+    const brake = (gap: number) => Math.sqrt(2 * BRAKE * 0.6 * Math.max(0, gap));
+
+    const free = go[sim.dir] || sim.passed;
     let vmax = CRUISE;
     if (sim.s > sim.path.arcStart - 25 && sim.s < sim.path.arcEnd) vmax = 80;
-    const ahead = obstacle(sim, all, pos);
-    if (ahead < Infinity) vmax = Math.min(vmax, Math.sqrt(2 * BRAKE * 0.6 * Math.max(0, ahead - 6)));
-    if (!sim.released) {
-      const gap = STOP_S - SLOT * sim.slot - sim.s;
-      vmax = Math.min(vmax, Math.sqrt(2 * BRAKE * 0.6 * Math.max(0, gap)));
-    }
+    if (leader) vmax = Math.min(vmax, brake(leader.s - leader.foot.back - GAP - (sim.s + sim.foot.front)));
+    vmax = Math.min(vmax, brake(crossingDistance(sim, others, bodies) - 2));
+    if (!free) vmax = Math.min(vmax, brake(STOP_LINE_S - sim.foot.front - sim.s));
+
     sim.speed += Math.max(-BRAKE * dt, Math.min(ACCEL * dt, vmax - sim.speed));
     sim.speed = Math.max(0, sim.speed);
+    const prev = sim.s;
     sim.s += sim.speed * dt;
+
+    // Hard limits so a late brake can never draw two bodies on top of each other.
+    if (leader) {
+      const limit = leader.s - leader.foot.back - GAP / 2 - sim.foot.front;
+      if (sim.s > limit) {
+        sim.s = Math.max(prev, limit);
+        sim.speed = Math.min(sim.speed, leader.speed);
+      }
+    }
+    if (!free) sim.s = Math.min(sim.s, Math.max(prev, STOP_LINE_S - sim.foot.front));
+    else if (sim.s + sim.foot.front > STOP_LINE_S + 0.5) sim.passed = true;
+    if (sim.s !== prev && others.length) {
+      const now = body(sim, sim.s);
+      if (others.some((o) => hits(now, bodies.get(o)!)) && !others.some((o) => hits(bodies.get(sim)!, bodies.get(o)!))) {
+        sim.s = prev;
+        sim.speed = 0;
+      }
+    }
+    bodies.set(sim, body(sim, sim.s));
   }
 }
 
-function sync(sims: Map<string, Sim>, state: JunctionState) {
+function sync(sims: Map<string, Sim>, state: JunctionState, done: Set<string>) {
   const seen = new Set<string>();
   for (const d of DIRECTIONS) {
     const lane = [...state.queues[d].vehicles].sort(
       (a, b) => a.arrived_at.localeCompare(b.arrived_at) || a.vehicle_id.localeCompare(b.vehicle_id),
     );
-    lane.forEach((v, slot) => {
+    for (const v of lane) {
       seen.add(v.vehicle_id);
-      const existing = sims.get(v.vehicle_id);
-      if (existing) {
-        existing.slot = slot;
-        return;
-      }
+      if (sims.has(v.vehicle_id) || done.has(v.vehicle_id)) continue;
       const turn = turnFor(v.vehicle_id);
       const path = PATHS[`${d}:${turn}`];
+      const foot = FOOT[v.vehicle_type];
       let s = 0;
-      for (const o of sims.values()) if (o.dir === d && !o.released) s = Math.min(s, o.s - SLOT);
+      for (const o of sims.values()) if (o.dir === d) s = Math.min(s, o.s - o.foot.back - GAP - foot.front);
       sims.set(v.vehicle_id, {
         entry: { id: v.vehicle_id, vehicle: v, turn, init: transformAt(path, s) },
         dir: d,
         path,
+        foot,
         s,
-        speed: CRUISE,
-        slot,
-        released: false,
+        speed: s < 0 ? CRUISE * 0.6 : 0,
+        passed: false,
+        crossed: false,
         order: 1e9 + counter++,
       });
-    });
-  }
-  for (const [id, sim] of sims) {
-    if (!seen.has(id) && !sim.released) {
-      sim.released = true;
-      sim.order = counter++;
     }
   }
+  // A vehicle that left the queue without driving through (cleared by the operator) just disappears.
+  // One already over the stop line keeps going, so it is never removed mid-junction.
+  for (const [id, sim] of sims) if (!seen.has(id) && !sim.passed) sims.delete(id);
+  for (const id of done) if (!seen.has(id)) done.delete(id);
 }
 
-function Cars({ state }: { state: JunctionState }) {
+function Cars({ state, onCrossed }: { state: JunctionState; onCrossed: (vehicleId: string) => Promise<boolean> }) {
   const [cars, setCars] = useState<CarEntry[]>([]);
   const latest = useRef(state);
   const sims = useRef(new Map<string, Sim>());
   const els = useRef(new Map<string, SVGGElement>());
   const key = useRef("");
+  const done = useRef(new Set<string>());
+  const crossedCb = useRef(onCrossed);
 
   useEffect(() => {
     latest.current = state;
+    crossedCb.current = onCrossed;
   });
 
   useEffect(() => {
@@ -230,9 +294,24 @@ function Cars({ state }: { state: JunctionState }) {
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      sync(sims.current, latest.current);
-      step(sims.current, dt);
+      const s = latest.current;
+      // Vehicles go only while the controller confirms GREEN, the command is not
+      // already moving away from it, and the junction is not in a safety mode.
+      const safe = s.mode !== "DEGRADED" && s.mode !== "FAIL_SAFE";
+      const go = Object.fromEntries(
+        DIRECTIONS.map((d) => [d, safe && s.actual_signals[d] === "GREEN" && s.desired_signals[d] === "GREEN"]),
+      ) as Record<Direction, boolean>;
+      sync(sims.current, s, done.current);
+      step(sims.current, dt, go);
       for (const [id, sim] of sims.current) {
+        if (!sim.crossed && sim.s - sim.foot.back > Math.min(sim.path.arcEnd, EXIT_S)) {
+          sim.crossed = true;
+          done.current.add(id);
+          // If the backend rejects or marks the clear stale, the vehicle stays queued and re-enters.
+          void crossedCb.current(id).then((ok) => {
+            if (!ok) done.current.delete(id);
+          });
+        }
         if (sim.s > sim.path.length + 40) sims.current.delete(id);
         else els.current.get(id)?.setAttribute("transform", transformAt(sim.path, sim.s));
       }
@@ -259,7 +338,7 @@ function Cars({ state }: { state: JunctionState }) {
           }}
         >
           <VehicleShape type={c.vehicle.vehicle_type} />
-          {c.turn !== "STRAIGHT" && <circle className="blink" cx={c.turn === "LEFT" ? 15 : -15} cy={18} r={3} />}
+          {c.turn !== "STRAIGHT" && <circle className="animate-flash fill-[#ffb000]" cx={c.turn === "LEFT" ? 15 : -15} cy={18} r={3} />}
         </g>
       ))}
     </>
@@ -278,9 +357,18 @@ const LIGHTS: Record<Direction, { x: number; y: number; lx: number; ly: number; 
   WEST: { x: 168, y: 168, lx: 160, ly: 194, anchor: "end", bx: 114, by: 138 },
 };
 
+const STAGE_LABEL: Record<string, string> = {
+  IDLE: "Steady",
+  WAITING_FOR_YELLOW_ACK: "Awaiting controller · yellow",
+  YELLOW_CLEARANCE: "Yellow clearance",
+  WAITING_FOR_ALL_RED_ACK: "Awaiting controller · all red",
+  ALL_RED_CLEARANCE: "All-red clearance",
+  WAITING_FOR_GREEN_ACK: "Awaiting controller · green",
+};
+
 type Countdown = { text: string; color: Signal | null };
 
-function TrafficLight({ d, state, note, countdown }: { d: Direction; state: JunctionState; note: string; countdown: Countdown }) {
+function TrafficLight({ d, state, countdown }: { d: Direction; state: JunctionState; countdown: Countdown }) {
   const { x, y, lx, ly, anchor, bx, by } = LIGHTS[d];
   const actual = state.actual_signals[d];
   const desired = state.desired_signals[d];
@@ -309,14 +397,11 @@ function TrafficLight({ d, state, note, countdown }: { d: Direction; state: Junc
           {countdown.text}
         </text>
       </g>
-      <text x={lx} y={ly} textAnchor={anchor} className="scene-label">
+      <text x={lx} y={ly} textAnchor={anchor} className="fill-fg font-sans text-xs font-semibold">
         {d}
       </text>
-      <text x={lx} y={ly + 16} textAnchor={anchor} className="scene-label count">
+      <text x={lx} y={ly + 16} textAnchor={anchor} className="fill-muted font-sans text-[11px] font-medium">
         {state.queues[d].count} waiting
-      </text>
-      <text x={lx} y={ly + 32} textAnchor={anchor} className="scene-label timer">
-        {note}
       </text>
     </g>
   );
@@ -335,10 +420,12 @@ export default function Intersection({
   state,
   junctionId,
   run,
+  onCrossed,
 }: {
   state: JunctionState;
   junctionId: string;
   run: (action: () => Promise<unknown>) => Promise<void>;
+  onCrossed: (vehicleId: string) => Promise<boolean>;
 }) {
   const now = useNow();
   const signalKey = DIRECTIONS.map((d) => state.actual_signals[d]).join("|");
@@ -357,23 +444,8 @@ export default function Intersection({
   }
   const since = tracked.since;
 
-  const seconds = (ms: number) => (Math.max(0, ms) / 1000).toFixed(1);
   const groupOf = (d: Direction) => (d === "NORTH" || d === "SOUTH" ? "NORTH_SOUTH" : "EAST_WEST");
   const due = state.transition_due_at ? Date.parse(state.transition_due_at) : null;
-  const signalNote = (d: Direction) => {
-    const color = state.actual_signals[d];
-    const elapsed = now - (since[d]?.at ?? now);
-    if (color === "GREEN") return `Green for ${seconds(elapsed)}s`;
-    if (color === "YELLOW") {
-      return due !== null && state.transition_stage === "YELLOW_CLEARANCE" ? `Red in ${seconds(due - now)}s` : "Yellow, waiting";
-    }
-    const target = state.transition_target_phase;
-    if (due !== null && state.transition_stage === "ALL_RED_CLEARANCE" && target?.startsWith(groupOf(d))) {
-      return `Green in ${seconds(due - now)}s`;
-    }
-    return `Red for ${seconds(elapsed)}s`;
-  };
-
   const MIN_GREEN_S = 10;
   const countdown = (d: Direction): Countdown => {
     const color = state.actual_signals[d];
@@ -402,49 +474,102 @@ export default function Intersection({
 
   const commandId = state.controller.active_command_id;
   const autoAck = state.controller.auto_ack;
+  const { guard, isBusy } = useGuard(600);
+  const replyBusy = isBusy("reply");
   const reply = (r: Parameters<typeof sendControllerReply>[1]) =>
-    commandId && run(() => sendControllerReply(commandId, r));
+    commandId && guard("reply", () => run(() => sendControllerReply(commandId, r)));
+  const waiting = DIRECTIONS.reduce((n, d) => n + state.queues[d].count, 0);
+  const status = state.controller.status;
+
+  const ctlDot = status === "ONLINE" ? "bg-ok" : status === "PENDING" ? "bg-warn" : status === "OFFLINE" ? "bg-bad" : "bg-muted";
+  const dt = "text-[11px] font-medium uppercase tracking-wider text-muted";
+  const dd = "mt-0.5 flex items-center gap-2 truncate font-semibold whitespace-nowrap";
+  const stat = "min-w-0 px-3.5 py-2.5 not-first:border-l not-first:border-line/60";
 
   return (
-    <section className="card">
-      <div className="status-row">
-        <h2>{state.junction.name}</h2>
-        <span className={`badge ${state.mode}`}>{state.mode}</span>
-        <span className="badge neutral">Controller {state.controller.status}</span>
-        <span className="badge neutral">{state.transition_stage}</span>
-      </div>
+    <section className={cx(ui.panel, "flex flex-col desk:min-h-0 desk:overflow-hidden")} aria-labelledby="junction-title">
+      <header className="mb-3 flex flex-none flex-wrap items-center gap-2.5">
+        <h2 id="junction-title" className={ui.panelTitle}>
+          {state.junction.name}
+        </h2>
+        <span className={cx("inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-semibold tracking-wide before:size-1.5 before:rounded-full before:bg-current before:content-['']", MODE_TAG[state.mode])}>
+          {state.mode.replace("_", " ")}
+        </span>
+      </header>
 
-      <svg viewBox="0 0 600 600" className="scene" role="img" aria-label="Junction with moving vehicles">
-        <rect className="floor" width={600} height={600} />
-        <rect className="road" x={240} width={120} height={600} />
-        <rect className="road" y={240} width={600} height={120} />
-        <rect className="box" x={240} y={240} width={120} height={120} />
-        <path className="lane" d="M300 0V240M300 360V600M0 300H240M360 300H600" strokeWidth={3} strokeDasharray="14 10" />
-        <path className="stop" d="M300 236H360M240 364H300M364 300V360M236 240V300" strokeWidth={5} />
+      <dl className="mb-3 grid flex-none grid-cols-3 rounded-lg bg-surface-2 max-[520px]:grid-cols-1">
+        <div className={stat}>
+          <dt className={dt}>Controller</dt>
+          <dd className={dd}>
+            <span className={cx("size-2 flex-none rounded-full", ctlDot)} aria-hidden="true" />
+            {status.charAt(0) + status.slice(1).toLowerCase()}
+          </dd>
+        </div>
+        <div className={stat}>
+          <dt className={dt}>Transition</dt>
+          <dd className={dd}>{STAGE_LABEL[state.transition_stage] ?? state.transition_stage}</dd>
+        </div>
+        <div className={stat}>
+          <dt className={dt}>Waiting</dt>
+          <dd className={dd}>
+            {waiting} {waiting === 1 ? "vehicle" : "vehicles"}
+          </dd>
+        </div>
+      </dl>
+
+      <svg
+        viewBox="0 0 600 600"
+        className="mx-auto block h-auto w-full max-w-[620px] min-h-0 flex-1 rounded-lg"
+        role="img"
+        aria-label={`${state.junction.name}: live junction view with signals and moving vehicles`}
+      >
+        <rect className="fill-floor" width={600} height={600} />
+        <rect className="fill-road" x={240} width={120} height={600} />
+        <rect className="fill-road" y={240} width={600} height={120} />
+        <rect className="fill-junction" x={240} y={240} width={120} height={120} />
+        <path className="stroke-lane" d="M300 0V240M300 360V600M0 300H240M360 300H600" strokeWidth={3} strokeDasharray="14 10" />
+        <path className="stroke-stop" d="M300 236H360M240 364H300M364 300V360M236 240V300" strokeWidth={5} />
         {DIRECTIONS.map((d) => (
-          <TrafficLight key={d} d={d} state={state} note={signalNote(d)} countdown={countdown(d)} />
+          <TrafficLight key={d} d={d} state={state} countdown={countdown(d)} />
         ))}
-        <Cars state={state} />
+        <Cars state={state} onCrossed={onCrossed} />
       </svg>
-      <p className="muted">
-        Vehicles drive on the left, stop at the line, and move off when their light is green. Lit lamp = actual signal; dashed ring = desired signal while it differs.
-      </p>
+      <ul className="mt-2 flex flex-none flex-wrap justify-center gap-x-3.5 gap-y-1 text-[11px] text-muted">
+        <li className="inline-flex items-center gap-2">
+          <span className="size-2.5 rounded-full bg-ok" aria-hidden="true" /> Lit lamp: confirmed signal
+        </li>
+        <li className="inline-flex items-center gap-2">
+          <span className="size-3 rounded-full border-[1.5px] border-dashed border-fg" aria-hidden="true" /> Dashed ring: commanded, awaiting confirmation
+        </li>
+        <li className="inline-flex items-center gap-2">
+          <span className="rounded-[3px] border border-warn bg-[#0b0d0f] px-1 font-mono text-[11px] font-bold text-warn" aria-hidden="true">5</span> Seconds to next change
+        </li>
+      </ul>
 
-      <div className="controller-panel">
-        <label className="row">
-          <input type="checkbox" checked={autoAck} onChange={(e) => run(() => setAutoAck(junctionId, e.target.checked))} />
-          Controller confirms changes automatically
-        </label>
-        {!autoAck && (
+      <div className={cx(ui.section, "mt-3 flex-none")}>
+        <div className="flex items-center justify-between gap-3">
+          <h3 className={ui.subTitle}>Controller simulation</h3>
+          <Switch
+            checked={autoAck}
+            disabled={isBusy("autoack")}
+            label="Auto-confirm"
+            onChange={(next) => void guard("autoack", () => run(() => setAutoAck(junctionId, next)), 500)}
+          />
+        </div>
+        {autoAck ? (
+          <p className={cx(ui.hint, "mt-1")}>The simulated PLC confirms each command after 150 ms. Turn auto-confirm off to answer commands yourself.</p>
+        ) : (
           <>
-            <span className="muted">
-              {commandId ? `Command ${commandId.slice(0, 8)} waiting. Answer within 3 seconds.` : "Nothing waiting for the controller"}
-            </span>
-            <div className="row">
-              <button disabled={!commandId} onClick={() => reply({ status: "ACK" })}>ACK</button>
-              <button disabled={!commandId} onClick={() => reply({ status: "NACK" })}>NACK</button>
-              <button disabled={!commandId} onClick={() => reply({ status: "OFFLINE" })}>OFFLINE</button>
-              <button disabled={!commandId} onClick={() => reply({ status: "DELAYED_ACK", delay_ms: 1500 })}>Delayed ACK</button>
+            <p className={cx(ui.hint, "mt-1")}>
+              {commandId
+                ? `Command ${commandId.slice(0, 8)} is waiting. Answer within 3 s or the junction goes fail-safe.`
+                : "No command is waiting for the controller."}
+            </p>
+            <div className={cx(ui.grid4, "mt-2")}>
+              <button type="button" className={ui.btn} disabled={!commandId || replyBusy} onClick={() => reply({ status: "ACK" })}>ACK</button>
+              <button type="button" className={ui.btn} disabled={!commandId || replyBusy} onClick={() => reply({ status: "NACK" })}>NACK</button>
+              <button type="button" className={ui.btn} disabled={!commandId || replyBusy} onClick={() => reply({ status: "OFFLINE" })}>Offline</button>
+              <button type="button" className={ui.btn} disabled={!commandId || replyBusy} onClick={() => reply({ status: "DELAYED_ACK", delay_ms: 1500 })}>Delayed ACK</button>
             </div>
           </>
         )}

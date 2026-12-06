@@ -29,6 +29,7 @@
 | 2026-12-07 | Frontend rewrite | Passed | Simplified SVG junction with moving vehicles, auto-confirming controller, recovery controls; lint, typecheck and build passed |
 | 2026-12-07 | `RECOVER_CONTROLLER` | Passed | Live API: FAIL_SAFE to recovered state; new route test passes; 4 older clock-based route tests fail while a dev backend worker shares the database |
 | 2026-12-07 | Simplification pass | Passed | Backend auto-ACK simulator, removed unused `arbitration.ts`, `npm run db:reset-state` helper; frontend auto-drives vehicles through green lights. Live curl checks: truck, cross-group emergency (yellow 5 s, all-red 2 s), 5-request stress, NACK to FAIL_SAFE to recover to resume. Route tests not rerun (shared database with running dev backend) |
+| 2026-12-07 | Backend spec audit (invariants 1–4, scope A–D) | Passed: typecheck, 17/17 domain tests | Starvation term is now 0 for the currently-green group, because both groups had saturated at the cap. The planner routes YELLOW → ALL_RED → GREEN, never YELLOW → GREEN. Archive enforces the guard from docs/07. README documents the formula, arbitration policies, fail-safe exception and corrected recovery flow. Route tests not rerun (shared database) |
 
 ## Known limitations
 

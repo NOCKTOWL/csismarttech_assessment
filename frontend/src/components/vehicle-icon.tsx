@@ -32,8 +32,8 @@ export function VehicleShape({ type }: { type: VehicleType }) {
           <rect x={-3} y={-19} width={6} height={18} fill="#c0392b" />
           <rect x={-9} y={-13} width={18} height={6} fill="#c0392b" />
           <rect x={-9} y={15} width={18} height={8} rx={2} fill="#a9dcf5" />
-          <circle className="siren a" cx={-7} cy={10} r={3.5} />
-          <circle className="siren b" cx={7} cy={10} r={3.5} />
+          <circle className="animate-flash fill-[#e5534b] [animation-duration:0.5s]" cx={-7} cy={10} r={3.5} />
+          <circle className="animate-flash fill-[#3b82f6] [animation-duration:0.5s] [animation-direction:reverse]" cx={7} cy={10} r={3.5} />
         </g>
       );
     default:

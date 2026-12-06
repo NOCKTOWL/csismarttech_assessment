@@ -1,6 +1,7 @@
 import { createApp } from "./app.js";
 import { createApplicationServices } from "./application/services.js";
 import { prisma } from "./infrastructure/prisma/client.js";
+import { LiveFeed } from "./transport/live-feed.js";
 import { JunctionWorker } from "./workers/junction-worker.js";
 
 const port = Number(process.env.PORT ?? 4000);
@@ -12,11 +13,18 @@ const services = createApplicationServices(prisma);
 await services.junctions.recover();
 const worker = new JunctionWorker(services.junctions);
 worker.start();
-const app = createApp(services, { onMutation: () => worker.kick() });
+let feed: LiveFeed | null = null;
+const app = createApp(services, {
+  onMutation: () => {
+    worker.kick();
+    void feed?.poke();
+  },
+});
 
 const server = app.listen(port, () => {
   console.log(`Factory interlock API listening on port ${port}`);
 });
+feed = new LiveFeed(server, services.junctions);
 
 server.on("error", (error) => {
   console.error(error);
@@ -27,6 +35,7 @@ server.on("error", (error) => {
 });
 
 server.on("close", () => {
+  feed?.close();
   worker.stop();
   void prisma.$disconnect();
 });

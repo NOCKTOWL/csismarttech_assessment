@@ -181,3 +181,20 @@ describe("transition planner", () => {
     expect(due.command).toBe("EAST_WEST_GREEN");
   });
 });
+
+describe("transition planner safety guards", () => {
+  it("never commands YELLOW directly to GREEN", () => {
+    const plan = planTransition(
+      {
+        ...createInitialTransitionState(),
+        actualPhase: "NORTH_SOUTH_YELLOW",
+        desiredPhase: "NORTH_SOUTH_YELLOW",
+      },
+      { type: "REQUEST_PHASE", targetPhase: "EAST_WEST_GREEN" },
+    );
+
+    expect(plan.command).toBe("ALL_RED");
+    expect(plan.state.stage).toBe("WAITING_FOR_ALL_RED_ACK");
+    expect(plan.state.targetPhase).toBe("EAST_WEST_GREEN");
+  });
+});

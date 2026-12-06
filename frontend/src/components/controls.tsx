@@ -9,6 +9,9 @@ import {
   type JunctionState,
   type VehicleType,
 } from "@/lib/api";
+import { useGuard } from "@/lib/use-guard";
+import { cx, ui } from "@/lib/ui";
+import { Switch } from "./switch";
 import { VehicleIcon } from "./vehicle-icon";
 
 export interface LogEntry {
@@ -36,17 +39,30 @@ const randomType = (): VehicleType => {
 };
 const MAX_WAITING = 24;
 const title = (text: string) => text.charAt(0) + text.slice(1).toLowerCase().replace("_", " ");
+const PRIORITY: Record<VehicleType, string> = {
+  EMERGENCY: "Preempts",
+  TRUCK: "Priority 3",
+  FORKLIFT: "Priority 2",
+  EMPLOYEE_VEHICLE: "Priority 1",
+};
 
 export function ResponseLog({ log }: { log: LogEntry[] }) {
   return (
-    <section className="card">
-      <h2>Backend responses</h2>
-      <ul className="trace">
-        {log.length === 0 && <li className="muted">Run a scenario to see what the backend answered.</li>}
+    <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="log-title">
+      <header className="mb-3">
+        <h2 id="log-title" className={ui.panelTitle}>
+          Backend responses
+        </h2>
+      </header>
+      <ul className="scroll-pretty grid min-h-0 flex-1 content-start gap-1.5" aria-live="polite">
+        {log.length === 0 && <li className="text-[13px] text-muted">Actions you take appear here with the backend&apos;s answer.</li>}
         {log.map((e) => (
-          <li key={e.id} className={e.ok ? "" : "bad"}>
-            <span className="muted">{e.time}</span> <strong>{e.label}</strong>
-            <code>{e.result}</code>
+          <li key={e.id} className={cx("rounded-lg border-l-2 bg-surface-2 px-3 py-2.5 text-[13px]", e.ok ? "border-ok" : "border-bad")}>
+            <div className="flex justify-between gap-3">
+              <strong>{e.label}</strong>
+              <span className="font-mono text-xs text-muted">{e.time}</span>
+            </div>
+            <code className="mt-1 block font-mono text-xs break-words text-muted">{e.result}</code>
           </li>
         ))}
       </ul>
@@ -56,12 +72,15 @@ export function ResponseLog({ log }: { log: LogEntry[] }) {
 
 export default function Controls({ junctionId, state, setLog, onSpawn, onSpawnFailed, onChanged }: Props) {
   const [direction, setDirection] = useState<Direction>("NORTH");
-  const [busy, setBusy] = useState(false);
+  const [stress, setStress] = useState(false);
+  const { guard, isBusy } = useGuard();
   const locked = state.mode === "FAIL_SAFE" || state.mode === "DEGRADED";
   const moving = state.transition_stage !== "IDLE";
+  const lane = state.queues[direction];
 
-  const event = (type: "VEHICLE_ARRIVED" | "VEHICLE_CLEARED", id: string, vtype: VehicleType, dir: Direction, seq: number, eventId?: string) =>
-    sendTelemetry({ event_id: eventId, junction_id: junctionId, event_type: type, vehicle_id: id, vehicle_type: vtype, direction: dir, sequence_no: seq });
+  const event = (type: "VEHICLE_ARRIVED" | "VEHICLE_CLEARED", id: string, vtype: VehicleType, dir: Direction, seq: number) =>
+    sendTelemetry({ junction_id: junctionId, event_type: type, vehicle_id: id, vehicle_type: vtype, direction: dir, sequence_no: seq });
+
   const arrive = async (dir: Direction, type: VehicleType) => {
     const id = randomId(type);
     onSpawn(id, dir, type);
@@ -74,7 +93,6 @@ export default function Controls({ junctionId, state, setLog, onSpawn, onSpawnFa
       throw e;
     }
   };
-  const manual = (dir: Direction) => sendCommand(junctionId, { type: "MANUAL_GREEN_REQUEST", direction: dir });
 
   async function trace(label: string, action: () => Promise<unknown>) {
     let entry: Omit<LogEntry, "id" | "time">;
@@ -87,26 +105,22 @@ export default function Controls({ junctionId, state, setLog, onSpawn, onSpawnFa
     setLog((prev) => [{ ...entry, id: Date.now() + Math.random(), time: new Date().toLocaleTimeString() }, ...prev].slice(0, 40));
   }
 
-  async function act(label: string, action: () => Promise<unknown>) {
-    setBusy(true);
-    await trace(label, action);
-    onChanged();
-    setBusy(false);
-  }
+  const act = (key: string, label: string, action: () => Promise<unknown>, cooldownMs?: number) =>
+    guard(
+      key,
+      async () => {
+        await trace(label, action);
+        onChanged();
+      },
+      cooldownMs,
+    );
 
-  async function scenario(steps: () => Promise<unknown>) {
-    setBusy(true);
-    await steps();
-    setBusy(false);
-  }
-
-  const [stress, setStress] = useState(false);
   const latest = useRef(state);
   useEffect(() => {
     latest.current = state;
   });
   useEffect(() => {
-    if (!stress) return;
+    if (!stress || locked) return;
     if (latest.current.mode === "MANUAL") {
       void trace("Stress test: back to automatic", () => sendCommand(junctionId, { type: "RETURN_TO_AUTOMATIC" }));
     }
@@ -120,102 +134,157 @@ export default function Controls({ junctionId, state, setLog, onSpawn, onSpawnFa
     next();
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stress, junctionId]);
+  }, [stress, locked, junctionId]);
+  const stressOn = stress && !locked;
 
   const burst = () =>
-    scenario(async () => {
-      const arrivals = DIRECTIONS.flatMap((d) =>
-        Array.from({ length: 1 + Math.floor(Math.random() * 4) }, () => ({ d, t: randomType() })),
-      );
-      const results = await Promise.allSettled(arrivals.map(({ d, t }) => arrive(d, t)));
-      const failed = results.filter((r) => r.status === "rejected").length;
-      await trace("Random burst", async () => `${arrivals.length - failed} accepted, ${failed} rejected`);
-    });
+    act(
+      "burst",
+      "Random burst",
+      async () => {
+        const arrivals = DIRECTIONS.flatMap((d) =>
+          Array.from({ length: 1 + Math.floor(Math.random() * 4) }, () => ({ d, t: randomType() })),
+        );
+        const results = await Promise.allSettled(arrivals.map(({ d, t }) => arrive(d, t)));
+        const failed = results.filter((r) => r.status === "rejected").length;
+        return `${arrivals.length - failed} accepted, ${failed} rejected`;
+      },
+      1500,
+    );
+
+  const commandBusy = isBusy("command");
+
+  const segBtn =
+    "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md text-muted font-medium transition-colors hover:text-fg aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:ring-1 aria-pressed:ring-line-strong";
 
   return (
-    <section className="card">
+    <section className={cx(ui.panel, "flex flex-col")} aria-labelledby="controls-title">
+      <header className="mb-4">
+        <span className="block text-[11px] tracking-[0.24em] text-muted uppercase">Operator console</span>
+        <h2 id="controls-title" className="mt-1 text-[clamp(40px,3.6vw,64px)] leading-[0.95] font-extrabold tracking-[-0.045em] [@media(max-height:860px)]:text-[40px]">
+          Control <span className="text-accent">Room</span>
+        </h2>
+      </header>
+
       {locked && (
-        <div className="banner error recovery">
+        <div className={cx(ui.bannerBase, "mb-4", state.mode === "FAIL_SAFE" ? ui.bannerDanger : ui.bannerWarn)} role="alert">
           <span>
             {state.mode === "FAIL_SAFE"
-              ? "FAIL_SAFE: the controller did not respond. Recovery asks it to confirm ALL_RED."
-              : "DEGRADED: the controller confirmed ALL_RED. It is safe to resume automatic control."}
+              ? "Fail-safe: the controller did not confirm a command. Recovery asks it to confirm all red."
+              : "Degraded: the controller confirmed all red. It is safe to resume automatic control."}
           </span>
           {state.mode === "FAIL_SAFE" ? (
             <button
-              disabled={busy || Boolean(state.controller.active_command_id)}
-              onClick={() => act("Recover controller", () => sendCommand(junctionId, { type: "RECOVER_CONTROLLER" }))}
+              type="button"
+              className={ui.btnPrimary}
+              disabled={commandBusy || Boolean(state.controller.active_command_id)}
+              onClick={() => act("command", "Recover controller", () => sendCommand(junctionId, { type: "RECOVER_CONTROLLER" }), 800)}
             >
-              Recover controller
+              {commandBusy ? "Recovering…" : "Recover controller"}
             </button>
           ) : (
-            <button disabled={busy} onClick={() => act("Resume automatic", () => sendCommand(junctionId, { type: "RETURN_TO_AUTOMATIC" }))}>
-              Resume automatic
+            <button
+              type="button"
+              className={ui.btnPrimary}
+              disabled={commandBusy}
+              onClick={() => act("command", "Resume automatic", () => sendCommand(junctionId, { type: "RETURN_TO_AUTOMATIC" }), 800)}
+            >
+              {commandBusy ? "Resuming…" : "Resume automatic"}
             </button>
           )}
         </div>
       )}
 
-      <h2>Traffic</h2>
-      <p className="muted">Pick where the vehicle comes from, then pick the vehicle.</p>
-      <div className="segmented" role="group" aria-label="Direction">
-        {DIRECTIONS.map((d) => (
-          <button key={d} aria-pressed={d === direction} className={d === direction ? "on" : ""} onClick={() => setDirection(d)}>
-            {title(d)}
+      <div className="flex flex-1 flex-col justify-between gap-4">
+        <div className={cx(ui.section, "grid gap-2.5")}>
+          <h3 className={ui.subTitle}>Spawn vehicle</h3>
+          <span className="sr-only" id="approach-label">
+            Approach
+          </span>
+          <div className="grid grid-cols-4 gap-0.5 rounded-lg border border-line bg-surface-2 p-[3px]" role="group" aria-labelledby="approach-label">
+            {DIRECTIONS.map((d) => (
+              <button type="button" key={d} className={segBtn} aria-pressed={d === direction} onClick={() => setDirection(d)}>
+                {title(d)}
+                <span className="min-w-[18px] rounded-full bg-surface-3 px-1.5 text-[11px] text-muted">{state.queues[d].count}</span>
+              </button>
+            ))}
+          </div>
+          <div className={ui.grid4}>
+            {VEHICLE_TYPES.map((t) => {
+              const key = `spawn:${t}`;
+              return (
+                <button
+                  type="button"
+                  key={t}
+                  className="grid justify-items-center gap-0.5 rounded-lg border border-transparent bg-surface-2 px-1.5 py-[clamp(8px,2.2vh,24px)] transition hover:enabled:-translate-y-0.5 hover:enabled:border-accent hover:enabled:bg-accent/15 disabled:opacity-50"
+                  disabled={isBusy(key)}
+                  aria-label={`Spawn ${title(t)} from ${title(direction)}`}
+                  onClick={() => act(key, `${title(t)} arrives from ${title(direction)}`, () => arrive(direction, t), 300)}
+                >
+                  <VehicleIcon type={t} size={30} />
+                  <span className="mt-1 text-[13px] font-medium">{title(t)}</span>
+                  <span className="text-[11px] text-muted">{PRIORITY[t]}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className={cx(ui.btn, "w-full")}
+            disabled={isBusy("clear") || lane.vehicles.length === 0}
+            onClick={() => {
+              const v = lane.vehicles[0];
+              return act("clear", `Clear first vehicle ${title(direction)}`, () =>
+                event("VEHICLE_CLEARED", v.vehicle_id, v.vehicle_type, direction, v.last_sequence_no + 1),
+              );
+            }}
+          >
+            {lane.vehicles.length === 0 ? `No vehicles waiting at ${title(direction)}` : `Clear first vehicle from ${title(direction)}`}
           </button>
-        ))}
-      </div>
-      <div className="tiles">
-        {VEHICLE_TYPES.map((t) => (
-          <button key={t} className="tile" disabled={busy} onClick={() => act(`${t} arrives from ${direction}`, () => arrive(direction, t))}>
-            <VehicleIcon type={t} size={40} />
-            <span>{title(t)}</span>
+        </div>
+
+        <div className={cx(ui.section, "grid gap-2.5")}>
+          <h3 className={ui.subTitle}>Operator override</h3>
+          <div className={ui.grid4}>
+            {DIRECTIONS.map((d) => (
+              <button
+                type="button"
+                key={d}
+                className={ui.btn}
+                disabled={commandBusy || locked || moving}
+                onClick={() => act("command", `Manual green ${title(d)}`, () => sendCommand(junctionId, { type: "MANUAL_GREEN_REQUEST", direction: d }), 800)}
+              >
+                {title(d)}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={cx(ui.btn, "w-full")}
+            disabled={commandBusy || locked || state.mode === "AUTOMATIC"}
+            onClick={() => act("command", "Back to automatic", () => sendCommand(junctionId, { type: "RETURN_TO_AUTOMATIC" }), 800)}
+          >
+            Return to automatic
           </button>
-        ))}
-      </div>
+          {moving && !locked && <p className={ui.hint}>Override unlocks when the current transition finishes.</p>}
+          {state.manual_expires_at && <p className={ui.hint}>Override expires at {new Date(state.manual_expires_at).toLocaleTimeString()}.</p>}
+        </div>
 
-      <button
-        className="wide"
-        disabled={busy || state.queues[direction].vehicles.length === 0}
-        onClick={() => {
-          const v = state.queues[direction].vehicles[0];
-          return act(`Clear first vehicle ${direction}`, () =>
-            event("VEHICLE_CLEARED", v.vehicle_id, v.vehicle_type, direction, v.last_sequence_no + 1),
-          );
-        }}
-      >
-        Clear first vehicle from {title(direction)}
-      </button>
-
-      <h2 className="section">Operator override</h2>
-      <p className="muted">Ask for a green. Crossing directions never get green together.</p>
-      <div className="grid-4">
-        {DIRECTIONS.map((d) => (
-          <button key={d} disabled={busy || locked || moving} onClick={() => act(`Manual green ${d}`, () => manual(d))}>
-            {title(d)} green
+        <div className={cx(ui.section, "grid gap-2.5")}>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className={ui.subTitle}>Concurrent stress test</h3>
+            <Switch
+              checked={stressOn}
+              disabled={locked || isBusy("stress")}
+              label={stressOn ? "Running" : "Off"}
+              onChange={(next) => void guard("stress", async () => setStress(next), 500)}
+            />
+          </div>
+          <button type="button" className={cx(ui.btn, "w-full")} disabled={isBusy("burst") || locked} onClick={burst}>
+            {isBusy("burst") ? "Sending burst…" : "Send one burst · 4–16 vehicles"}
           </button>
-        ))}
+        </div>
       </div>
-      <button
-        className="wide"
-        disabled={busy || locked || state.mode === "AUTOMATIC"}
-        onClick={() => act("Back to automatic", () => sendCommand(junctionId, { type: "RETURN_TO_AUTOMATIC" }))}
-      >
-        Back to automatic
-      </button>
-      {state.manual_expires_at && (
-        <p className="muted">Override ends at {new Date(state.manual_expires_at).toLocaleTimeString()}.</p>
-      )}
-
-      <h2 className="section">Stress test</h2>
-      <p className="muted">Random vehicles keep arriving and the junction runs automatically.</p>
-      <label className="row">
-        <input type="checkbox" checked={stress} disabled={locked} onChange={(e) => setStress(e.target.checked)} />
-        Concurrent stress test {stress ? "(running)" : "(off)"}
-      </label>
-      <button className="wide" disabled={busy || locked} onClick={burst}>
-        Run random burst
-      </button>
     </section>
   );
 }

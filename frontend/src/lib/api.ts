@@ -35,9 +35,28 @@ export interface Vehicle {
   last_sequence_no: number;
 }
 
+export interface ScoreBreakdown {
+  queued: number;
+  queueScore: number;
+  highestPriority: number;
+  priorityScore: number;
+  waitSeconds: number;
+  waitScore: number;
+  starvationSeconds: number;
+  starvationScore: number;
+  total: number;
+}
+
+export interface Scheduling {
+  emergency_override: boolean;
+  winner: "NORTH_SOUTH_GREEN" | "EAST_WEST_GREEN" | null;
+  scores: Record<"NORTH_SOUTH" | "EAST_WEST", ScoreBreakdown>;
+}
+
 export interface JunctionState {
   junction: { id: string; name: string };
   mode: Mode;
+  scheduling: Scheduling;
   transition_stage: string;
   desired_signals: Signals;
   actual_signals: Signals;
@@ -73,7 +92,7 @@ export const uid = () =>
   globalThis.crypto?.randomUUID?.() ??
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;

@@ -8,6 +8,8 @@ import {
   signalsForPhase,
 } from "../domain/phases.js";
 import {
+  effectiveLastServedAt,
+  scoreBreakdown,
   selectScheduledPhase,
   type ScheduledVehicle,
 } from "../domain/scheduler.js";
@@ -178,6 +180,20 @@ export class JunctionService {
     return this.queue.run(junctionId, () =>
       this.prisma.$transaction(async (transaction) => {
         const junction = await this.findJunction(transaction, junctionId);
+        const queued = await transaction.queuedVehicle.count({
+          where: { junctionId },
+        });
+        if (
+          queued > 0 ||
+          junction.mode !== "AUTOMATIC" ||
+          junction.transitionStage !== "IDLE" ||
+          junction.actualPhase !== "ALL_RED" ||
+          junction.activeCommandId !== null
+        ) {
+          throw new JunctionConflictError(
+            "Only an empty, automatic, idle junction at confirmed ALL_RED can be archived",
+          );
+        }
         const now = this.now();
         await transaction.junction.update({
           where: { id: junctionId },
@@ -255,10 +271,36 @@ export class JunctionService {
     };
     const actualPhase = phaseSchema.parse(junction.actualPhase);
     const desiredPhase = phaseSchema.parse(junction.desiredPhase);
+    const nowDate = this.now();
+    const scheduled: ScheduledVehicle[] = junction.queuedVehicles.map((vehicle) => ({
+      vehicleId: vehicle.vehicleId,
+      direction: directionSchema.parse(vehicle.direction),
+      vehicleType: vehicleTypeSchema.parse(vehicle.vehicleType),
+      arrivedAt: vehicle.arrivedAt,
+      sequenceNo: vehicle.lastSequenceNo,
+    }));
+    const served = effectiveLastServedAt(
+      {
+        NORTH_SOUTH: junction.northSouthLastServedAt ?? undefined,
+        EAST_WEST: junction.eastWestLastServedAt ?? undefined,
+      },
+      actualPhase,
+      nowDate,
+    );
+    const emergencyPending = scheduled.some((v) => v.vehicleType === "EMERGENCY");
+    const scheduling = {
+      emergency_override: emergencyPending,
+      winner: selectScheduledPhase(scheduled, served, nowDate),
+      scores: {
+        NORTH_SOUTH: scoreBreakdown("NORTH_SOUTH", scheduled, served, nowDate),
+        EAST_WEST: scoreBreakdown("EAST_WEST", scheduled, served, nowDate),
+      },
+    };
 
     return {
       junction: { id: junction.id, name: junction.name },
       mode: modeSchema.parse(junction.mode),
+      scheduling,
       actual_phase: actualPhase,
       desired_phase: desiredPhase,
       transition_stage: stageSchema.parse(junction.transitionStage),
@@ -780,10 +822,14 @@ export class JunctionService {
         : mode === "AUTOMATIC" || mode === "EMERGENCY"
           ? selectScheduledPhase(
               scheduledVehicles,
-              {
-                NORTH_SOUTH: junction.northSouthLastServedAt ?? undefined,
-                EAST_WEST: junction.eastWestLastServedAt ?? undefined,
-              },
+              effectiveLastServedAt(
+                {
+                  NORTH_SOUTH: junction.northSouthLastServedAt ?? undefined,
+                  EAST_WEST: junction.eastWestLastServedAt ?? undefined,
+                },
+                phaseSchema.parse(junction.actualPhase),
+                now,
+              ),
               now,
             )
           : null;

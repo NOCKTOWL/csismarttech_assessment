@@ -75,6 +75,18 @@ function startPhaseRequest(
     return { state, command: null, error: null };
   }
 
+  // Never go YELLOW -> GREEN: finish the clearance through ALL_RED first.
+  if (
+    state.actualPhase === "NORTH_SOUTH_YELLOW" ||
+    state.actualPhase === "EAST_WEST_YELLOW"
+  ) {
+    return beginCommand(
+      { ...state, targetPhase },
+      "ALL_RED",
+      "WAITING_FOR_ALL_RED_ACK",
+    );
+  }
+
   const currentGroup = groupForGreenPhase(state.actualPhase);
   const targetGroup = groupForGreenPhase(targetPhase);
   const command =
