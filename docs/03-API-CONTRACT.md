@@ -23,6 +23,12 @@ Suggested error shape:
 }
 ```
 
+## Health check
+
+`GET /health`
+
+Returns `200 OK` with `{ "status": "ok" }` while the backend process is responding. This is a liveness check for hosting monitors, not a database-readiness check.
+
 ## 1. List junctions
 
 `GET /api/junctions`

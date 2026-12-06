@@ -377,9 +377,9 @@ function TrafficLight({ d, state, countdown }: { d: Direction; state: JunctionSt
       <rect x={x} y={y} width={22} height={64} rx={5} fill="#15181b" stroke="#4a5058" strokeWidth={2} />
       {ORDER.map((color, i) => (
         <g key={color}>
-          <circle cx={x + 11} cy={y + 13 + i * 19} r={7} fill={actual === color ? LIT[color] : OFF[color]} />
+          <circle className="transition-[fill] duration-300 motion-reduce:transition-none" cx={x + 11} cy={y + 13 + i * 19} r={7} fill={actual === color ? LIT[color] : OFF[color]} />
           {desired === color && desired !== actual && (
-            <circle cx={x + 11} cy={y + 13 + i * 19} r={9.5} fill="none" stroke="#fff" strokeWidth={1.5} strokeDasharray="3 2" />
+            <circle className="motion-safe:animate-fade" cx={x + 11} cy={y + 13 + i * 19} r={9.5} fill="none" stroke="#fff" strokeWidth={1.5} strokeDasharray="3 2" />
           )}
         </g>
       ))}

@@ -38,6 +38,9 @@ export function createApp(
     });
   }
   app.use(express.json({ limit: "32kb" }));
+  app.get("/health", (_request, response) => {
+    response.status(200).json({ status: "ok" });
+  });
   app.use("/api/junctions", createJunctionRouter(services.junctions));
   app.use("/api/telemetry", createTelemetryRouter(services.telemetry));
   app.use("/api/controller", createControllerRouter(services.junctions));

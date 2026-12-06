@@ -11,6 +11,7 @@ I built it around one rule: **the system must never show conflicting greens, and
 ## Contents
 
 - [Getting started](#getting-started)
+- [Deploying](#deploying)
 - [Using the console](#using-the-console)
 - [API at a glance](#api-at-a-glance)
 - [Architecture & Concurrency Strategy](#architecture--concurrency-strategy)
@@ -44,6 +45,28 @@ The backend runs on `http://localhost:4000` and the console on `http://localhost
 
 To run the tests: `npm --prefix backend test`. The API tests use the same database as the dev backend, so stop the dev backend first.
 
+## Deploying
+
+### Backend on Render
+
+- Root Directory: `backend`
+- Build Command: `npm install && npm run db:generate && npm run db:deploy && npm run db:seed`
+- Start Command: `npm start`
+- Set `DATABASE_URL`, `DIRECT_URL` and `FRONTEND_ORIGIN` in Render. `FRONTEND_ORIGIN` is your Vercel site origin.
+- Keep one backend instance; the junction queue is in memory.
+
+### Frontend on Vercel
+
+- Root Directory: `frontend`
+- Framework: Next.js; Build Command: `npm run build`
+- Leave Output Directory at the default.
+- Set `NEXT_PUBLIC_API_URL` to your Render service URL, with no trailing slash. This is the public API address, not a secret.
+- Keep database credentials in Render, not Vercel. Preview deployments use different origins and are not allowed by the current backend CORS setting.
+
+### UptimeRobot
+
+Monitor `https://<your-render-service>.onrender.com/health` with an HTTP(s) check. It confirms the backend responds, but does not check the database.
+
 ## Using the console
 
 - **Live view.** The junction is drawn with moving vehicles. Each lamp shows the **actual** signal; a dashed ring around a lamp means the system has **commanded** it but the controller has not confirmed it yet. Queue counts, mode and controller status sit next to it, and it updates without reloading.
@@ -59,6 +82,7 @@ The full request and response contract is in [`docs/03-API-CONTRACT.md`](docs/03
 
 | Method | Endpoint | What it does |
 |---|---|---|
+| `GET` | `/health` | Liveness check for Render/UptimeRobot; does not check the database |
 | `POST` | `/api/telemetry/events` | Ingest `VEHICLE_ARRIVED` / `VEHICLE_CLEARED` |
 | `POST` | `/api/junctions/:id/commands` | Operator intent: `MANUAL_GREEN_REQUEST`, `RETURN_TO_AUTOMATIC`, `RECOVER_CONTROLLER` |
 | `POST` | `/api/controller/ack` | Simulate a controller reply: `ACK`, `NACK`, `OFFLINE`, `DELAYED_ACK` |

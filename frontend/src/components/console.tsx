@@ -227,7 +227,7 @@ export default function Console() {
         </div>
         <div className="flex items-center gap-3">
           <span className={cx("inline-flex items-center gap-2 text-xs font-medium", offline ? "text-bad" : "text-muted")} role="status">
-            <span className={cx("size-2 rounded-full", offline ? "bg-bad shadow-[0_0_0_3px_rgb(239_83_80/0.2)]" : "bg-ok shadow-[0_0_0_3px_rgb(52_194_110/0.2)]")} />
+            <span className={cx("size-2 rounded-full", offline ? "bg-bad shadow-[0_0_0_3px_rgb(239_83_80/0.2)]" : "bg-ok shadow-[0_0_0_3px_rgb(52_194_110/0.2)] motion-safe:animate-blip")} />
             {offline ? "Backend offline" : "Live"}
           </span>
           <button type="button" className={ui.pill} aria-expanded={drawer === "audit"} onClick={() => setDrawer(drawer === "audit" ? null : "audit")}>
@@ -289,7 +289,7 @@ export default function Console() {
         </form>
       </nav>
 
-      <main className="flex w-full flex-col gap-3 px-5 py-4 desk:min-h-0 desk:flex-1 desk:overflow-hidden">
+      <main className="flex w-full flex-col gap-3 px-5 py-4 desk:min-h-0 desk:flex-1 desk:overflow-hidden motion-safe:animate-soft-enter">
         {offline && (
           <div className={cx(ui.bannerBase, ui.bannerDanger)} role="alert">
             Can&apos;t reach the backend. Retrying automatically.

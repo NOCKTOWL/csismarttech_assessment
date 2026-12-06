@@ -30,6 +30,9 @@
 | 2026-12-07 | `RECOVER_CONTROLLER` | Passed | Live API: FAIL_SAFE to recovered state; new route test passes; 4 older clock-based route tests fail while a dev backend worker shares the database |
 | 2026-12-07 | Simplification pass | Passed | Backend auto-ACK simulator, removed unused `arbitration.ts`, `npm run db:reset-state` helper; frontend auto-drives vehicles through green lights. Live curl checks: truck, cross-group emergency (yellow 5 s, all-red 2 s), 5-request stress, NACK to FAIL_SAFE to recover to resume. Route tests not rerun (shared database with running dev backend) |
 | 2026-12-07 | Backend spec audit (invariants 1–4, scope A–D) | Passed: typecheck, 17/17 domain tests | Starvation term is now 0 for the currently-green group, because both groups had saturated at the cap. The planner routes YELLOW → ALL_RED → GREEN, never YELLOW → GREEN. Archive enforces the guard from docs/07. README documents the formula, arbitration policies, fail-safe exception and corrected recovery flow. Route tests not rerun (shared database) |
+| 2026-12-07 | Health endpoint | Passed | `GET /health` test passed; backend typecheck passed |
+| 2026-12-07 | Frontend motion polish | Passed | Lint, TypeScript check and production build passed |
+| 2026-12-07 | Full backend suite | Not passing | 27/39 passed; 12 route tests failed against shared Supabase state. Test fixtures were cleaned afterward; suite not rerun |
 
 ## Known limitations
 
@@ -39,7 +42,7 @@
 - Authentication and role-based operator access are not implemented.
 - Database TLS encrypts traffic but does not verify the Supabase server certificate.
 - The simulated controller auto-ACKs after ~400 ms by default (in-memory, per junction). Turn auto-ACK off in the console to demonstrate ACK, NACK, OFFLINE, and delayed ACK manually; the 3 s command timeout still applies.
-- The latest full backend suite needs an isolated rerun; an already-running backend worker shared the Supabase test database during verification.
+- The latest full backend suite had 12 route-test failures involving stale shared-database test state, controller/clock expectations, and a junction-removal contract mismatch. It has not been rerun after fixture cleanup.
 
 ## Next steps
 

@@ -48,10 +48,12 @@
   --animate-blip: blip 1.6s ease-in-out infinite;
   --animate-rise: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-fade: fade 0.2s ease;
+  --animate-soft-enter: soft-enter 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   @keyframes flash { 50% { opacity: 0.15; } }
   @keyframes blip { 50% { opacity: 0.25; } }
   @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
   @keyframes fade { from { opacity: 0; } }
+  @keyframes soft-enter { from { transform: translateY(8px); opacity: 0; } }
 }
 
 /* Tailwind's preflight resets these; keep the app's interaction defaults. */
