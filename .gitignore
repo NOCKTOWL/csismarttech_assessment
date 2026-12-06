@@ -32,3 +32,6 @@ AGENTS.md
 docs/05-IMPLEMENTATION-PLAN.md
 docs/08-AGENT-HANDOFF.md
 docs/09-TRACEABILITY.md
+
+.vercel
+.env*

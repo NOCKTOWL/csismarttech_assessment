@@ -18,7 +18,6 @@ import {
   type VehicleType,
 } from "@/lib/api";
 import { usePoll } from "@/lib/use-poll";
-import { useLiveState } from "@/lib/use-live";
 import { useGuard } from "@/lib/use-guard";
 import { MODE_DOT, cx, ui } from "@/lib/ui";
 import Controls, { ResponseLog, type LogEntry } from "./controls";
@@ -110,26 +109,20 @@ export default function Console() {
     void refresh();
   }, [refresh]);
 
-  // Live state arrives over WebSocket; REST polling only carries the junction list
-  // and takes over for state if the socket is down.
-  const live = useLiveState(currentId, (s) => {
-    show(s);
-    setOffline(false);
-  });
   usePoll(
     async () => {
       try {
         const items = await listJunctions();
         setJunctions(items);
         const id = selectedId ?? items[0]?.id;
-        if (id && !live) show(await getState(id));
+        if (id) show(await getState(id));
         setOffline(false);
       } catch {
         setOffline(true);
       }
     },
-    live ? 3000 : 400,
-    `${selectedId}|${live}`,
+    1000,
+    selectedId,
   );
 
   usePoll(

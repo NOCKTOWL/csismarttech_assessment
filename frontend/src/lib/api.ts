@@ -92,18 +92,16 @@ export const uid = () =>
   globalThis.crypto?.randomUUID?.() ??
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(API_URL + path, {
+    response = await fetch(path, {
       ...init,
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
     });
   } catch {
-    throw new Error(`Cannot reach the backend at ${API_URL}. It is offline or blocking this origin.`);
+    throw new Error("Cannot reach the backend. It may be offline or the proxy is unavailable.");
   }
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => null);

@@ -32,6 +32,7 @@
 | 2026-12-07 | Backend spec audit (invariants 1–4, scope A–D) | Passed: typecheck, 17/17 domain tests | Starvation term is now 0 for the currently-green group, because both groups had saturated at the cap. The planner routes YELLOW → ALL_RED → GREEN, never YELLOW → GREEN. Archive enforces the guard from docs/07. README documents the formula, arbitration policies, fail-safe exception and corrected recovery flow. Route tests not rerun (shared database) |
 | 2026-12-07 | Health endpoint | Passed | `GET /health` test passed; backend typecheck passed |
 | 2026-12-07 | Frontend motion polish | Passed | Lint, TypeScript check and production build passed |
+| 2026-12-07 | Server-side API proxy | Passed | Next.js rewrite uses `BACKEND_API_URL`; frontend lint, typecheck and production build passed; verified backend URL is absent from browser assets |
 | 2026-12-07 | Full backend suite | Not passing | 27/39 passed; 12 route tests failed against shared Supabase state. Test fixtures were cleaned afterward; suite not rerun |
 
 ## Known limitations
@@ -42,6 +43,7 @@
 - Authentication and role-based operator access are not implemented.
 - Database TLS encrypts traffic but does not verify the Supabase server certificate.
 - The simulated controller auto-ACKs after ~400 ms by default (in-memory, per junction). Turn auto-ACK off in the console to demonstrate ACK, NACK, OFFLINE, and delayed ACK manually; the 3 s command timeout still applies.
+- The console uses one-second REST polling through the Next.js proxy; it does not use WebSocket updates.
 - The latest full backend suite had 12 route-test failures involving stale shared-database test state, controller/clock expectations, and a junction-removal contract mismatch. It has not been rerun after fixture cleanup.
 
 ## Next steps

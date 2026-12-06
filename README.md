@@ -34,7 +34,8 @@ npm --prefix frontend install
 
 Copy-Item backend\.env.example backend\.env
 Copy-Item frontend\.env.example frontend\.env.local
-# put your DATABASE_URL and DIRECT_URL in backend\.env
+# set DATABASE_URL and DIRECT_URL in backend\.env
+# set BACKEND_API_URL to http://localhost:4000 in frontend\.env.local
 
 npm --prefix backend run db:deploy
 npm --prefix backend run db:seed
@@ -60,8 +61,9 @@ To run the tests: `npm --prefix backend test`. The API tests use the same databa
 - Root Directory: `frontend`
 - Framework: Next.js; Build Command: `npm run build`
 - Leave Output Directory at the default.
-- Set `NEXT_PUBLIC_API_URL` to your Render service URL, with no trailing slash. This is the public API address, not a secret.
-- Keep database credentials in Render, not Vercel. Preview deployments use different origins and are not allowed by the current backend CORS setting.
+- Set `BACKEND_API_URL` to your Render service URL, with no trailing slash. This is server-side only; do not use the `NEXT_PUBLIC_` prefix.
+- Keep database credentials in Render, not Vercel. The console uses a same-origin proxy, so preview deployments do not depend on browser CORS.
+- This keeps the backend URL out of browser code; it does not protect the unauthenticated Render API from direct access.
 
 ### UptimeRobot
 
@@ -69,7 +71,7 @@ Monitor `https://<your-render-service>.onrender.com/health` with an HTTP(s) chec
 
 ## Using the console
 
-- **Live view.** The junction is drawn with moving vehicles. Each lamp shows the **actual** signal; a dashed ring around a lamp means the system has **commanded** it but the controller has not confirmed it yet. Queue counts, mode and controller status sit next to it, and it updates without reloading.
+- **Live view.** The junction is drawn with moving vehicles. Each lamp shows the **actual** signal; a dashed ring around a lamp means the system has **commanded** it but the controller has not confirmed it yet. Queue counts, mode and controller status sit next to it, and it updates every second without reloading.
 - **Simulation panel.** Add vehicles of any type to any direction, send an emergency vehicle, request a manual green, or fire the **stress test**, which sends a burst of rapid events (truck, emergency, manual override) in one click.
 - **Controller simulation.** The simulated controller confirms every command after about 150 ms by default. Switch **Auto-confirm** off to answer commands yourself with ACK, NACK, Offline or Delayed ACK. Answer within 3 seconds or the junction goes to fail-safe, which is intended.
 - **Audit view.** The full history, filterable by event type, direction or mode.
@@ -100,7 +102,7 @@ Clients only ever send **intents**. Nobody can write a raw signal state.
 
 ```text
  Next.js operator console
-        │  REST + WebSocket
+        │  REST polling through same-origin proxy
  Express routes  (validation with Zod)
         │
  Application service  (one use case at a time)
@@ -118,7 +120,7 @@ Clients only ever send **intents**. Nobody can write a raw signal state.
 
 I kept the layers separate on purpose:
 
-- **Transport:** REST for commands and queries, plus a WebSocket that pushes live state to the console. If the socket drops, the console falls back to polling, and REST remains the source of truth.
+- **Transport:** REST for commands and queries, routed through a Next.js rewrite to keep the backend URL server-side. The console polls for state once per second.
 - **Domain engine:** pure TypeScript with no Express, Prisma or browser imports, so the scheduler and state machine can be unit tested without HTTP or a database.
 - **Persistence:** PostgreSQL holds the junction mode, desired and actual phase, queues, the active command and the audit log, so everything survives a restart.
 - **Controller adapter:** a simulator inside the backend that stands in for a real PLC.
