@@ -1,0 +1,32 @@
+import { createApp } from "./app.js";
+import { createApplicationServices } from "./application/services.js";
+import { prisma } from "./infrastructure/prisma/client.js";
+import { JunctionWorker } from "./workers/junction-worker.js";
+
+const port = Number(process.env.PORT ?? 4000);
+if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+  throw new Error("PORT must be an integer between 1 and 65535");
+}
+
+const services = createApplicationServices(prisma);
+await services.junctions.recover();
+const worker = new JunctionWorker(services.junctions);
+worker.start();
+const app = createApp(services, { onMutation: () => worker.kick() });
+
+const server = app.listen(port, () => {
+  console.log(`Factory interlock API listening on port ${port}`);
+});
+
+server.on("error", (error) => {
+  console.error(error);
+  worker.stop();
+  void prisma.$disconnect().finally(() => {
+    process.exitCode = 1;
+  });
+});
+
+server.on("close", () => {
+  worker.stop();
+  void prisma.$disconnect();
+});

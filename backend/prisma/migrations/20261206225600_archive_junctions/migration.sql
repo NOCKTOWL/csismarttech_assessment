@@ -1,0 +1,1 @@
+ALTER TABLE "Junction" ADD COLUMN "archivedAt" TIMESTAMP(3);

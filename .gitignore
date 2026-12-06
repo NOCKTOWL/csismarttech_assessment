@@ -1,0 +1,34 @@
+# Dependencies and build output
+node_modules/
+.next/
+dist/
+out/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+backend/src/generated/
+
+# Secrets and local config (keep the .env.example files)
+.env
+.env.*
+!.env.example
+*.pem
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+npm-debug.log*
+
+# AI assistant configuration and instructions
+.claude/
+CLAUDE.md
+AGENTS.md
+**/AGENTS.md
+
+# AI build briefs, plans and stale planning docs
+docs/05-IMPLEMENTATION-PLAN.md
+docs/08-AGENT-HANDOFF.md
+docs/09-TRACEABILITY.md
