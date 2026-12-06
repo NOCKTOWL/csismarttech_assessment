@@ -59,6 +59,7 @@ To run the tests: `npm --prefix backend test`. The API tests use the same databa
 ### Frontend on Vercel
 
 - Root Directory: `frontend`
+- Live site: [https://csismarttech-assessment.vercel.app/](https://csismarttech-assessment.vercel.app/)
 - Framework: Next.js; Build Command: `npm run build`
 - Leave Output Directory at the default.
 - Set `BACKEND_API_URL` to your Render service URL, with no trailing slash. This is server-side only; do not use the `NEXT_PUBLIC_` prefix.
