@@ -523,11 +523,14 @@ export default function Intersection({
         role="img"
         aria-label={`${state.junction.name}: live junction view with signals and moving vehicles`}
       >
-        <rect className="fill-floor" width={600} height={600} />
-        <rect className="fill-road" x={240} width={120} height={600} />
-        <rect className="fill-road" y={240} width={600} height={120} />
+        {/* The drawing extends far past the 600x600 viewBox so that when the svg box is not square
+            (letterboxed), the floor and both roads still run edge to edge and vehicles entering from
+            beyond the viewBox stay on the road. */}
+        <rect className="fill-floor" x={-1000} y={-1000} width={2600} height={2600} />
+        <rect className="fill-road" x={240} y={-1000} width={120} height={2600} />
+        <rect className="fill-road" x={-1000} y={240} width={2600} height={120} />
         <rect className="fill-junction" x={240} y={240} width={120} height={120} />
-        <path className="stroke-lane" d="M300 0V240M300 360V600M0 300H240M360 300H600" strokeWidth={3} strokeDasharray="14 10" />
+        <path className="stroke-lane" d="M300 -1000V240M300 360V1600M-1000 300H240M360 300H1600" strokeWidth={3} strokeDasharray="14 10" />
         <path className="stroke-stop" d="M300 236H360M240 364H300M364 300V360M236 240V300" strokeWidth={5} />
         {DIRECTIONS.map((d) => (
           <TrafficLight key={d} d={d} state={state} countdown={countdown(d)} />
