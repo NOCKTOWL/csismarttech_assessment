@@ -262,6 +262,6 @@ History is immutable: new records may be appended, but existing audit records ar
 
 The frontend can call `GET /api/junctions/:id/state` every 1 second and history less frequently. Polling is sufficient for the assessment; SSE/WebSocket is optional.
 
-## API documentation / collection
+## Swagger / OpenAPI
 
-Submit an exported Postman/Insomnia collection or concise API docs if time allows. Keep examples aligned with this contract. Do not invent routes that bypass the domain engine.
+The [OpenAPI 3.1 specification](./openapi.yaml) documents the implemented routes and schemas. Import it into Swagger Editor or Postman to browse the API and prepare requests. The examples in [API-REQUESTS.md](./API-REQUESTS.md) provide equivalent `curl` commands. Do not invent routes that bypass the domain engine.

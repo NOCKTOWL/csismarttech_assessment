@@ -1,0 +1,787 @@
+openapi: 3.1.0
+info:
+  title: Factory Traffic & Bay Interlock API
+  version: 1.0.0
+  description: |
+    API for junction state, telemetry, operator intents, controller simulation,
+    and audit history. Clients send intents and never write raw signal states.
+servers:
+  - url: http://localhost:4000
+    description: Local backend
+  - url: https://{renderService}.onrender.com
+    description: Render backend
+    variables:
+      renderService:
+        default: your-render-service
+tags:
+  - name: Health
+  - name: Junctions
+  - name: Telemetry
+  - name: Controller
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Check backend liveness
+      responses:
+        "200":
+          description: Backend process is responding; database readiness is not checked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    const: ok
+
+  /api/junctions:
+    get:
+      tags: [Junctions]
+      summary: List active junctions
+      responses:
+        "200":
+          description: Active junctions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/JunctionSummary"
+    post:
+      tags: [Junctions]
+      summary: Create a junction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateJunction"
+      responses:
+        "201":
+          description: Created junction and initial state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JunctionState"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/junctions/{id}:
+    delete:
+      tags: [Junctions]
+      summary: Archive a junction
+      description: |
+        Archives the junction and keeps its history. Only an empty, automatic,
+        idle junction with confirmed ALL_RED signals and no active command can
+        be archived.
+      parameters:
+        - $ref: "#/components/parameters/JunctionId"
+      responses:
+        "204":
+          description: Junction archived.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/junctions/{id}/state:
+    get:
+      tags: [Junctions]
+      summary: Read live junction state
+      parameters:
+        - $ref: "#/components/parameters/JunctionId"
+      responses:
+        "200":
+          description: Current signals, queues, scheduler, and controller state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JunctionState"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/junctions/{id}/commands:
+    post:
+      tags: [Junctions]
+      summary: Send an operator intent
+      description: Raw signal states are not accepted.
+      parameters:
+        - $ref: "#/components/parameters/JunctionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/ManualGreenRequest"
+                - $ref: "#/components/schemas/ReturnToAutomatic"
+                - $ref: "#/components/schemas/RecoverController"
+      responses:
+        "200":
+          description: Intent accepted without a pending transition.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+        "202":
+          description: Intent accepted; controller transition is pending.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/junctions/{id}/history:
+    get:
+      tags: [Junctions]
+      summary: Read audit history
+      parameters:
+        - $ref: "#/components/parameters/JunctionId"
+        - name: event_type
+          in: query
+          schema:
+            type: string
+        - name: direction
+          in: query
+          schema:
+            $ref: "#/components/schemas/Direction"
+        - name: mode
+          in: query
+          schema:
+            $ref: "#/components/schemas/Mode"
+        - name: limit
+          in: query
+          description: Page size, default 50 and maximum 200.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: before
+          in: query
+          description: Return entries older than this UTC timestamp.
+          schema:
+            type: string
+            format: date-time
+        - name: cursor
+          in: query
+          description: Alias for before; takes precedence when both are supplied.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Audit entries ordered newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HistoryPage"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/telemetry/events:
+    post:
+      tags: [Telemetry]
+      summary: Ingest a vehicle arrival or clearance
+      description: |
+        Duplicate event IDs are idempotent. Stale sequence numbers do not
+        change queue state. Queue counts cannot become negative.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TelemetryEvent"
+      responses:
+        "200":
+          description: Event accepted, ignored as duplicate/stale, or not queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelemetryResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/controller/simulation:
+    post:
+      tags: [Controller]
+      summary: Configure simulated auto-ACK
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [junction_id, auto_ack]
+              properties:
+                junction_id:
+                  type: string
+                  minLength: 1
+                auto_ack:
+                  type: boolean
+      responses:
+        "200":
+          description: Simulation setting updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [auto_ack]
+                properties:
+                  auto_ack:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/controller/ack:
+    post:
+      tags: [Controller]
+      summary: Simulate a controller response
+      description: Delayed ACKs are scheduled by the worker; the request does not sleep.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/ControllerAck"
+                - $ref: "#/components/schemas/ControllerNack"
+                - $ref: "#/components/schemas/ControllerOffline"
+                - $ref: "#/components/schemas/ControllerDelayedAck"
+      responses:
+        "200":
+          description: Controller response handled or scheduled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControllerResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          description: Controller command does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+components:
+  parameters:
+    JunctionId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    InvalidRequest:
+      description: Request body or query is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Junction does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Request conflicts with junction safety or current state.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServerError:
+      description: Unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Direction:
+      type: string
+      enum: [NORTH, SOUTH, EAST, WEST]
+    Mode:
+      type: string
+      enum: [AUTOMATIC, MANUAL, EMERGENCY, DEGRADED, FAIL_SAFE]
+    Phase:
+      type: string
+      enum:
+        - ALL_RED
+        - NORTH_SOUTH_YELLOW
+        - NORTH_SOUTH_GREEN
+        - EAST_WEST_YELLOW
+        - EAST_WEST_GREEN
+    Signal:
+      type: string
+      enum: [RED, YELLOW, GREEN]
+    CreateJunction:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+    JunctionSummary:
+      type: object
+      required: [id, name, mode]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        mode:
+          $ref: "#/components/schemas/Mode"
+    ManualGreenRequest:
+      type: object
+      additionalProperties: false
+      required: [type, direction]
+      properties:
+        type:
+          const: MANUAL_GREEN_REQUEST
+        direction:
+          $ref: "#/components/schemas/Direction"
+    ReturnToAutomatic:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: RETURN_TO_AUTOMATIC
+    RecoverController:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: RECOVER_CONTROLLER
+    CommandResult:
+      type: object
+      required: [status, mode, transition_status]
+      properties:
+        status:
+          const: ACCEPTED
+        mode:
+          $ref: "#/components/schemas/Mode"
+        requested_phase:
+          $ref: "#/components/schemas/Phase"
+        transition_status:
+          type: string
+          enum: [IDLE, PENDING]
+        command_id:
+          type: [string, "null"]
+    TelemetryEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - event_id
+        - junction_id
+        - event_type
+        - vehicle_id
+        - vehicle_type
+        - direction
+        - sequence_no
+        - timestamp
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        junction_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_type:
+          type: string
+          enum: [VEHICLE_ARRIVED, VEHICLE_CLEARED]
+        vehicle_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        vehicle_type:
+          type: string
+          enum: [EMERGENCY, TRUCK, FORKLIFT, EMPLOYEE_VEHICLE]
+        direction:
+          $ref: "#/components/schemas/Direction"
+        sequence_no:
+          type: integer
+          minimum: 0
+        timestamp:
+          type: string
+          format: date-time
+    TelemetryResult:
+      type: object
+      required: [status, event_id]
+      properties:
+        status:
+          type: string
+          enum: [ACCEPTED, DUPLICATE, STALE, NOT_QUEUED]
+        event_id:
+          type: string
+        queue_count:
+          type: integer
+          minimum: 0
+        mode:
+          $ref: "#/components/schemas/Mode"
+    ControllerAck:
+      type: object
+      additionalProperties: false
+      required: [command_id, status]
+      properties:
+        command_id:
+          type: string
+          minLength: 1
+        status:
+          const: ACK
+    ControllerNack:
+      type: object
+      additionalProperties: false
+      required: [command_id, status]
+      properties:
+        command_id:
+          type: string
+          minLength: 1
+        status:
+          const: NACK
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+    ControllerOffline:
+      type: object
+      additionalProperties: false
+      required: [command_id, status]
+      properties:
+        command_id:
+          type: string
+          minLength: 1
+        status:
+          const: OFFLINE
+    ControllerDelayedAck:
+      type: object
+      additionalProperties: false
+      required: [command_id, status, delay_ms]
+      properties:
+        command_id:
+          type: string
+          minLength: 1
+        status:
+          const: DELAYED_ACK
+        delay_ms:
+          type: integer
+          minimum: 1
+          maximum: 30000
+    ControllerResult:
+      type: object
+      required: [status, command_id]
+      properties:
+        status:
+          type: string
+          enum:
+            - OBSOLETE
+            - TIMED_OUT
+            - SCHEDULED
+            - ACKED
+            - FAIL_SAFE_FAILED
+            - FAIL_SAFE_REQUESTED
+        command_id:
+          type: string
+        ack_due_at:
+          type: string
+          format: date-time
+    JunctionState:
+      type: object
+      required:
+        - junction
+        - mode
+        - scheduling
+        - actual_phase
+        - desired_phase
+        - transition_stage
+        - desired_signals
+        - actual_signals
+        - queues
+        - controller
+        - manual_target_phase
+        - manual_expires_at
+        - transition_due_at
+        - transition_target_phase
+        - updated_at
+      properties:
+        junction:
+          $ref: "#/components/schemas/JunctionSummaryIdentity"
+        mode:
+          $ref: "#/components/schemas/Mode"
+        scheduling:
+          type: object
+          required: [emergency_override, winner, scores]
+          properties:
+            emergency_override:
+              type: boolean
+            winner:
+              type: [string, "null"]
+              enum: [NORTH_SOUTH_GREEN, EAST_WEST_GREEN, null]
+            scores:
+              type: object
+              required: [NORTH_SOUTH, EAST_WEST]
+              properties:
+                NORTH_SOUTH:
+                  $ref: "#/components/schemas/ScoreBreakdown"
+                EAST_WEST:
+                  $ref: "#/components/schemas/ScoreBreakdown"
+        actual_phase:
+          $ref: "#/components/schemas/Phase"
+        desired_phase:
+          $ref: "#/components/schemas/Phase"
+        transition_stage:
+          type: string
+          enum:
+            - IDLE
+            - WAITING_FOR_YELLOW_ACK
+            - YELLOW_CLEARANCE
+            - WAITING_FOR_ALL_RED_ACK
+            - ALL_RED_CLEARANCE
+            - WAITING_FOR_GREEN_ACK
+        desired_signals:
+          $ref: "#/components/schemas/Signals"
+        actual_signals:
+          $ref: "#/components/schemas/Signals"
+        queues:
+          type: object
+          required: [NORTH, SOUTH, EAST, WEST]
+          properties:
+            NORTH:
+              $ref: "#/components/schemas/VehicleQueue"
+            SOUTH:
+              $ref: "#/components/schemas/VehicleQueue"
+            EAST:
+              $ref: "#/components/schemas/VehicleQueue"
+            WEST:
+              $ref: "#/components/schemas/VehicleQueue"
+        controller:
+          type: object
+          required: [status, auto_ack, active_command_id, active_command]
+          properties:
+            status:
+              type: string
+              enum: [ONLINE, OFFLINE, PENDING]
+            auto_ack:
+              type: boolean
+            active_command_id:
+              type: [string, "null"]
+            active_command:
+              oneOf:
+                - $ref: "#/components/schemas/ActiveCommand"
+                - type: "null"
+        manual_target_phase:
+          type: [string, "null"]
+          enum: [NORTH_SOUTH_GREEN, EAST_WEST_GREEN, null]
+        manual_expires_at:
+          type: [string, "null"]
+          format: date-time
+        transition_due_at:
+          type: [string, "null"]
+          format: date-time
+        transition_target_phase:
+          oneOf:
+            - $ref: "#/components/schemas/Phase"
+            - type: "null"
+        updated_at:
+          type: string
+          format: date-time
+    JunctionSummaryIdentity:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    Signals:
+      type: object
+      additionalProperties: false
+      required: [NORTH, SOUTH, EAST, WEST]
+      properties:
+        NORTH:
+          $ref: "#/components/schemas/Signal"
+        SOUTH:
+          $ref: "#/components/schemas/Signal"
+        EAST:
+          $ref: "#/components/schemas/Signal"
+        WEST:
+          $ref: "#/components/schemas/Signal"
+    VehicleQueue:
+      type: object
+      required: [count, vehicles]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+        vehicles:
+          type: array
+          items:
+            $ref: "#/components/schemas/QueuedVehicle"
+    QueuedVehicle:
+      type: object
+      required: [vehicle_id, vehicle_type, direction, arrived_at, last_sequence_no]
+      properties:
+        vehicle_id:
+          type: string
+        vehicle_type:
+          type: string
+          enum: [EMERGENCY, TRUCK, FORKLIFT, EMPLOYEE_VEHICLE]
+        direction:
+          $ref: "#/components/schemas/Direction"
+        arrived_at:
+          type: string
+          format: date-time
+        last_sequence_no:
+          type: integer
+          minimum: 0
+    ScoreBreakdown:
+      type: object
+      required:
+        - queued
+        - queueScore
+        - highestPriority
+        - priorityScore
+        - waitSeconds
+        - waitScore
+        - starvationSeconds
+        - starvationScore
+        - total
+      properties:
+        queued:
+          type: integer
+        queueScore:
+          type: number
+        highestPriority:
+          type: number
+        priorityScore:
+          type: number
+        waitSeconds:
+          type: number
+        waitScore:
+          type: number
+        starvationSeconds:
+          type: number
+        starvationScore:
+          type: number
+        total:
+          type: number
+    ActiveCommand:
+      type: object
+      required:
+        - command_id
+        - target_phase
+        - status
+        - is_fail_safe
+        - sent_at
+        - timeout_at
+        - ack_due_at
+      properties:
+        command_id:
+          type: string
+        target_phase:
+          $ref: "#/components/schemas/Phase"
+        status:
+          type: string
+        is_fail_safe:
+          type: boolean
+        sent_at:
+          type: string
+          format: date-time
+        timeout_at:
+          type: string
+          format: date-time
+        ack_due_at:
+          type: [string, "null"]
+          format: date-time
+    HistoryPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        next_cursor:
+          type: [string, "null"]
+          format: date-time
+    AuditEntry:
+      type: object
+      required: [id, event_type, direction, mode, message, details, created_at]
+      properties:
+        id:
+          type: string
+        event_type:
+          type: string
+        direction:
+          oneOf:
+            - $ref: "#/components/schemas/Direction"
+            - type: "null"
+        mode:
+          $ref: "#/components/schemas/Mode"
+        message:
+          type: string
+        details:
+          type: [object, "null"]
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+        request_id:
+          type: string

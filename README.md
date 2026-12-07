@@ -82,7 +82,7 @@ Monitor `https://<your-render-service>.onrender.com/health` with an HTTP(s) chec
 
 ## API at a glance
 
-The full request and response contract is in [`docs/03-API-CONTRACT.md`](docs/03-API-CONTRACT.md), and ready-made `curl` examples are in [`docs/API-REQUESTS.md`](docs/API-REQUESTS.md).
+The full request and response contract is in [`docs/03-API-CONTRACT.md`](docs/03-API-CONTRACT.md). Import the [OpenAPI/Swagger spec](docs/openapi.yaml) into Swagger Editor or Postman; ready-made `curl` examples are in [`docs/API-REQUESTS.md`](docs/API-REQUESTS.md).
 
 | Method | Endpoint | What it does |
 |---|---|---|
