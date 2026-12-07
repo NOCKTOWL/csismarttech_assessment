@@ -18,6 +18,7 @@ import {
   type VehicleType,
 } from "@/lib/api";
 import { usePoll } from "@/lib/use-poll";
+import { useLiveState } from "@/lib/use-live";
 import { useGuard } from "@/lib/use-guard";
 import { MODE_DOT, cx, ui } from "@/lib/ui";
 import Controls, { ResponseLog, type LogEntry } from "./controls";
@@ -109,20 +110,25 @@ export default function Console() {
     void refresh();
   }, [refresh]);
 
+  const live = useLiveState(currentId, (next) => {
+    show(next);
+    setOffline(false);
+  });
+
   usePoll(
     async () => {
       try {
         const items = await listJunctions();
         setJunctions(items);
         const id = selectedId ?? items[0]?.id;
-        if (id) show(await getState(id));
+        if (id && !live) show(await getState(id));
         setOffline(false);
       } catch {
-        setOffline(true);
+        if (!live) setOffline(true);
       }
     },
-    1000,
-    selectedId,
+    live ? 5000 : 1000,
+    `${selectedId}|${live}`,
   );
 
   usePoll(

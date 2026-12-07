@@ -5,6 +5,7 @@ info:
   description: |
     API for junction state, telemetry, operator intents, controller simulation,
     and audit history. Clients send intents and never write raw signal states.
+    Live junction state is pushed over the /ws WebSocket described in the API contract.
 servers:
   - url: http://localhost:4000
     description: Local backend

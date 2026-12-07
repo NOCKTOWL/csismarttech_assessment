@@ -258,9 +258,17 @@ Response:
 
 History is immutable: new records may be appended, but existing audit records are not edited or deleted.
 
-## Dashboard polling
+## Live state WebSocket
 
-The frontend can call `GET /api/junctions/:id/state` every 1 second and history less frequently. Polling is sufficient for the assessment; SSE/WebSocket is optional.
+Connect to `ws://localhost:4000/ws` locally or `wss://<your-render-service>.onrender.com/ws` directly in production. The operator console connects through the same-origin Vercel rewrite at `/ws`.
+
+After connecting, subscribe to one junction:
+
+```json
+{ "type": "subscribe", "junction_id": "junction-a" }
+```
+
+The server sends `{ "type": "state", "state": <JunctionState> }` after subscription and whenever that junction changes. An unknown junction returns `{ "type": "error", "code": "JUNCTION_NOT_FOUND" }`. The console reconnects automatically and uses one-second REST polling only while the socket is disconnected. Junction lists, commands, and audit history continue to use REST.
 
 ## Swagger / OpenAPI
 

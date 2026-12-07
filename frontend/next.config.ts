@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
         source: "/api/:path*",
         destination: `${backendUrl ?? "http://localhost:4000"}/api/:path*`,
       },
+      {
+        source: "/ws",
+        destination: `${backendUrl ?? "http://localhost:4000"}/ws`,
+      },
     ];
   },
   turbopack: {
