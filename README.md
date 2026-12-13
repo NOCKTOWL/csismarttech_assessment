@@ -48,13 +48,13 @@ To run the tests: `npm --prefix backend test`. The API tests use the same databa
 
 ## Deploying
 
-### Backend on Render
+### Backend on Fly.io
 
-- Root Directory: `backend`
-- Build Command: `npm install && npm run db:generate && npm run db:deploy && npm run db:seed`
-- Start Command: `npm start`
-- Set `DATABASE_URL`, `DIRECT_URL` and `FRONTEND_ORIGIN` in Render. `FRONTEND_ORIGIN` is your Vercel site origin.
-- Keep one backend instance; the junction queue is in memory.
+- Render deployment could not continue because its 5 GB limit was reached. The backend is now configured on Fly.io.
+- Fly app: `csismarttech-assessment`
+- Fly configuration: [`backend/fly.toml`](backend/fly.toml); deploy from the `backend` directory.
+- The backend listens on port `4000`; keep one backend instance because the junction queue is in memory.
+- Set `DATABASE_URL`, `DIRECT_URL` and `FRONTEND_ORIGIN` as Fly secrets. `FRONTEND_ORIGIN` is your Vercel site origin.
 
 ### Frontend on Vercel
 
@@ -62,15 +62,15 @@ To run the tests: `npm --prefix backend test`. The API tests use the same databa
 - Live site: [https://csismarttech-assessment.vercel.app/](https://csismarttech-assessment.vercel.app/)
 - Framework: Next.js; Build Command: `npm run build`
 - Leave Output Directory at the default.
-- Set `BACKEND_API_URL` to your Render service URL, with no trailing slash. This is server-side only; do not use the `NEXT_PUBLIC_` prefix.
-- Redeploy after changing this value; browser requests should stay on your Vercel domain and be forwarded to Render.
+- Set `BACKEND_API_URL` to `https://csismarttech-assessment.fly.dev`, with no trailing slash. This is server-side only; do not use the `NEXT_PUBLIC_` prefix.
+- Redeploy after changing this value; browser requests should stay on your Vercel domain and be forwarded to Fly.io.
 - Enable Fluid Compute in Vercel Function settings; it is required for WebSocket connections.
-- Keep database credentials in Render, not Vercel. The console uses a same-origin proxy, so preview deployments do not depend on browser CORS.
-- This keeps the backend URL out of browser code; it does not protect the unauthenticated Render API from direct access.
+- Keep database credentials in Fly.io secrets, not Vercel. The console uses a same-origin proxy, so preview deployments do not depend on browser CORS.
+- This keeps the backend URL out of browser code; it does not protect the unauthenticated Fly.io API from direct access.
 
 ### UptimeRobot
 
-Monitor `https://<your-render-service>.onrender.com/health` with an HTTP(s) check. It confirms the backend responds, but does not check the database.
+Monitor `https://csismarttech-assessment.fly.dev/health` with an HTTP(s) check. It confirms the backend responds, but does not check the database.
 
 ## Using the console
 
@@ -87,7 +87,7 @@ The full request and response contract is in [`docs/03-API-CONTRACT.md`](docs/03
 
 | Method | Endpoint | What it does |
 |---|---|---|
-| `GET` | `/health` | Liveness check for Render/UptimeRobot; does not check the database |
+| `GET` | `/health` | Liveness check for Fly.io/UptimeRobot; does not check the database |
 | `POST` | `/api/telemetry/events` | Ingest `VEHICLE_ARRIVED` / `VEHICLE_CLEARED` |
 | `POST` | `/api/junctions/:id/commands` | Operator intent: `MANUAL_GREEN_REQUEST`, `RETURN_TO_AUTOMATIC`, `RECOVER_CONTROLLER` |
 | `POST` | `/api/controller/ack` | Simulate a controller reply: `ACK`, `NACK`, `OFFLINE`, `DELAYED_ACK` |
