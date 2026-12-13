@@ -1,4 +1,4 @@
-# fly.toml app configuration file for csismarttech-assessment
+# fly.toml app configuration file generated for csismarttech-assessment on 2026-12-13T14:42:27Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
@@ -7,13 +7,14 @@ app = 'csismarttech-assessment'
 primary_region = 'sin'
 
 [build]
+
 [deploy]
   release_command = 'npx prisma migrate deploy'
 
 [http_service]
   internal_port = 4000
   force_https = true
-  auto_stop_machines = 'stop'
+  auto_stop_machines = true
   auto_start_machines = true
   min_machines_running = 0
   processes = ['app']
@@ -21,3 +22,11 @@ primary_region = 'sin'
 [[vm]]
   memory = '256mb'
   cpus = 1
+
+[[vm]]
+  memory = '512mb'
+  cpus = 1
+  cpu_kind = 'shared'
+  memory_mb = 512
+  processes = ['app']
+  size = 'shared-cpu-1x'
