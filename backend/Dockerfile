@@ -14,7 +14,9 @@ RUN npm ci --include=dev
 
 COPY . .
 
-RUN npx prisma generate
+RUN DIRECT_URL="postgresql://build:build@localhost:5432/build" \
+    DATABASE_URL="postgresql://build:build@localhost:5432/build" \
+    npx prisma generate
 
 FROM base AS production
 
