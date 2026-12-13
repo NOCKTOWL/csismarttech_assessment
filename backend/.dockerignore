@@ -1,8 +1,6 @@
-/node_modules/
-/dist/
-/src/generated/
-*.db
+node_modules
 .env
 .env.*
 !.env.example
-certs/supabase-root.crt
+.git
+dist
