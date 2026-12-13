@@ -10,7 +10,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 }
 
 const services = createApplicationServices(prisma);
+console.log("[STARTUP] Starting junction recovery...");
 await services.junctions.recover();
+console.log("[STARTUP] Junction recovery completed.");
 const worker = new JunctionWorker(services.junctions);
 worker.start();
 let feed: LiveFeed | null = null;
